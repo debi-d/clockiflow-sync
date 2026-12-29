@@ -1,38 +1,20 @@
-# ClockiFlow — Automatic Netlify Cloud Sync (v2.1 Hardened)
+# ClockiFlow — Hardened Offline PWA + Netlify Cloud Sync (v2.3)
 
-This package wraps your ClockiFlow Pomodoro app (`public/index.html`) with a hardened **Netlify Function + Netlify Blobs** sync backend (`netlify/functions/sync.mjs`) so your focus hours, calendar logs, projects, goals, and quotes stay merged across Mac and Windows.
+ClockiFlow runs 100% offline on both Mac and Windows (via a hardened Service Worker + Web App Manifest) and automatically syncs your focus hours, calendar logs, projects, goals, and quotes to Netlify Blobs whenever you are online.
 
-## 1. Deploy to Netlify (Choose Either Method)
+## Upgrading Your Existing `clockiflow-sync` GitHub Repo (1 Single Deploy = 15 Credits)
 
-> **Important:** Do not use Netlify drag-and-drop — drag-and-drop only publishes static HTML and skips Netlify Functions.
+1. Unzip `clockiflow-netlify-sync-v2.3.zip` and open the `clockiflow-netlify-sync-v2.3` folder.
+2. Open your `clockiflow-sync` repository on GitHub and click **Add file -> Upload files**.
+3. Drag all 5 items at once (`public`, `netlify`, `netlify.toml`, `package.json`, `README.md`) into the upload box and click **Commit changes** once so Netlify runs only **1 deploy (15 credits)**.
+4. Wait ~15 seconds for Netlify to auto-publish — your `SYNC_KEY` and all saved focus hours in Netlify Blobs stay completely untouched.
+5. Refresh your live `.netlify.app` URL **once while online** on your Mac and **once while online** on your Windows PC. Click the green **Synced** pill — once the subtitle shows **`Offline ready`**, you can turn off Wi-Fi and open or refresh ClockiFlow anytime.
 
-### Option A: Deploy via GitHub (Recommended — ~2 minutes)
-1. Unzip this folder and push its contents to a **private** GitHub repository.
-2. In your Netlify dashboard, open your existing ClockiFlow site (or click **Add new site → Import an existing project**).
-3. Link that GitHub repository. Netlify reads `netlify.toml` and `package.json`, installs `@netlify/blobs`, publishes `public/index.html`, and activates `/api/sync`.
+## What's Fixed in v2.3
 
-### Option B: Deploy via Netlify CLI (No GitHub needed)
-```bash
-npm install
-npx netlify login
-npx netlify link     # attach to your existing ClockiFlow site (or `npx netlify init`)
-npx netlify deploy --prod
-
-```
-
-## 2. Configure Your Private Sync Key (Required by Default)
-
-For security, `/api/sync` fails closed until you configure an environment variable in **Netlify → Project configuration → Environment variables** (then trigger a redeploy):
-
-* **Recommended (Private Sync Key):** Add `SYNC_KEY` set to any passphrase you choose (Unicode and emojis are supported).
-  1. Open ClockiFlow on your Mac, enter that passphrase **once**, and click **Save & Sync**.
-  2. Click the **Synced** pill in the top bar → **Copy Setup Link** and open it **once** on your Windows PC (it saves the key and removes it from the URL).
-* **Optional keyless override:** If you explicitly prefer zero-login sync on an unlisted URL, set `ALLOW_PUBLIC_SYNC=true` instead of `SYNC_KEY`.
-
-## What Was Patched in v2.1
-
-* **Safe ETag & background tab-switch sync:** `cloudSync.etag` only advances after `body.state` is applied locally, and every `POST` goes through the guarded `inFlight` queue so quick tab switches cannot skip remote sessions via `304 Not Modified`.
-* **Additive manual JSON merges:** Manual **Merge backup** (`.json` import) runs with `enforceEpoch: false` and stamps newly added archive items so merging old backups continues to work even after using *Replace with backup* or *Undo Last Import*.
-* **Server-authoritative `replaceAt` + integer `replaceEpoch`:** Destructive replaces increment a small integer `replaceEpoch` and stamp `replaceAt` using Netlify's server clock (preventing client clock skew from filtering future logs).
-* **Unmasked per-field settings & 1:1 normalization:** `settingsAt` only acts as a fallback when `settingsFieldAt` is empty, client and server apply matching string length caps and tombstone pruning, and `sync.mjs` sorts newest-first before applying `MAX_SESSIONS`.
-* **Self-healing on corrupted `localStorage` & multi-tab sync:** Corrupted or wiped `clockiflow_state_v1` invalidates any cached ETag to re-download from Netlify Blobs, queued manual syncs await completion properly, and `CLOUD_META_STORAGE` syncs across open browser tabs.
+* **Captive-portal Wi-Fi resilience:** Public Wi-Fi HTML login pages or transient 404s no longer permanently disable Cloud Sync on previously synced browsers; edits keep queuing and auto-sync when real internet returns.
+* **12-second API timeout on GET & POST `/api/sync`:** Dead/hanging Wi-Fi ("Lie-Fi") cleanly times out into retry backoff instead of hanging on `Syncing...` for minutes.
+* **Mid-stream drop protection + Brotli header hygiene (`public/sw.js`):** Navigation fetches buffer the full HTML body inside the 2.5s timeout window and strip stale compression headers, preventing truncated pages or decode errors.
+* **Safari/WebKit `event.waitUntil()` compliance:** All background cache writes register synchronously inside the `fetch` listener so Safari never throws `InvalidStateError`.
+* **Best-effort optional asset precaching:** Precaching icons and manifest uses `Promise.allSettled()`, so a missing optional icon can never abort offline Service Worker installation.
+* **Safari Add-to-Dock PNG icon, live Cache Storage verification, and flicker-free offline startup.**

@@ -4,11 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta id="meta-theme-color" name="theme-color" content="#101013">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="/manifest.webmanifest">
   <meta name="apple-mobile-web-app-title" content="ClockiFlow">
   <title>ClockiFlow — Focus &amp; Time Tracker</title>
   <link id="app-favicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23101013' stroke='%23e25a5a' stroke-width='3'/%3E%3Ccircle cx='32' cy='32' r='22' fill='%23f2d5d5'/%3E%3Cpath d='M32 32 L32 10 A22 22 0 0 1 51 43 Z' fill='%23e25a5a'/%3E%3Cline x1='32' y1='32' x2='49' y2='42' stroke='%23f03a3a' stroke-width='3.5' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='32' r='5' fill='%23ffffff'/%3E%3C/svg%3E">
-  <link id="app-apple-icon" rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23101013' stroke='%23e25a5a' stroke-width='3'/%3E%3Ccircle cx='32' cy='32' r='22' fill='%23f2d5d5'/%3E%3Cpath d='M32 32 L32 10 A22 22 0 0 1 51 43 Z' fill='%23e25a5a'/%3E%3Cline x1='32' y1='32' x2='49' y2='42' stroke='%23f03a3a' stroke-width='3.5' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='32' r='5' fill='%23ffffff'/%3E%3C/svg%3E">
+  <link id="app-apple-icon" rel="apple-touch-icon" href="/icon-192.png">
   <style>
     /* ========================================================================
        1. 8-POINT BENTO DESIGN TOKENS & BASE TYPOGRAPHY (ZERO EXTERNAL CDNS)
@@ -1686,6 +1688,7 @@
       const CLOUD_POLL_MS = 60000;
       const CLOUD_PULL_THROTTLE_MS = 4000;
       const CLOUD_KEEPALIVE_MAX_BYTES = 60000;
+      const CLOUD_REQUEST_TIMEOUT_MS = 12000;
       const CLOUD_RETRY_DELAYS = [2000, 5000, 12000, 25000, 45000];
 
       const CAL_ZOOM_PX = { fit: 18, compact: 36, normal: 60 };
@@ -2616,7 +2619,7 @@
             showDot: false,
             reuseCanvas: false
           };
-          const icon192 = renderClockiFlowIconDataUrl(192, baseOpts);
+          const icon192 = location.protocol === 'file:' ? renderClockiFlowIconDataUrl(192, baseOpts) : null;
           const appleEl = $('app-apple-icon');
           if (appleEl && icon192) appleEl.href = icon192;
 
@@ -5443,6 +5446,7 @@
       function mergeWorkspaceData(sourceState, data, replace, opts) {
         const enforceEpoch = Boolean(opts && opts.enforceEpoch);
         const bumpAddedAt = opts && Number.isFinite(opts.bumpAddedAt) ? Math.max(0, Math.floor(opts.bumpAddedAt)) : 0;
+        const trustIncomingReplaceAt = Boolean(opts && opts.trustIncomingReplaceAt);
         const localEp = normalizeEpochFields(sourceState);
         const incEp = normalizeEpochFields(data);
 
@@ -5475,7 +5479,9 @@
             targetEpoch = incEp.replaceEpoch;
             targetReplaceAt = incEp.replaceAt;
           } else if (localEp.replaceEpoch === incEp.replaceEpoch) {
-            targetReplaceAt = Math.max(localEp.replaceAt, incEp.replaceAt);
+            targetReplaceAt = (trustIncomingReplaceAt && incEp.replaceAt > 0)
+              ? incEp.replaceAt
+              : Math.max(localEp.replaceAt, incEp.replaceAt);
           }
         }
 
@@ -5769,7 +5775,7 @@
       const cloudSync = {
         supported: location.protocol === 'https:' || location.protocol === 'http:',
         available: true,
-        status: 'local', // 'local' | 'syncing' | 'synced' | 'offline' | 'auth' | 'setup' | 'error'
+        status: ((location.protocol === 'https:' || location.protocol === 'http:') && typeof navigator !== 'undefined' && navigator.onLine === false) ? 'offline' : 'local', // 'local' | 'syncing' | 'synced' | 'offline' | 'auth' | 'setup' | 'error'
         etag: typeof initialCloudMeta.etag === 'string' ? initialCloudMeta.etag : null,
         lastSyncAt: numOr(initialCloudMeta.lastSyncAt, 0),
         lastPullAt: 0,
@@ -5786,7 +5792,9 @@
         retryTimer: null,
         pushTimer: null,
         pollTimer: null,
-        promptedAuthOnce: false
+        promptedAuthOnce: false,
+        offlineReady: false,
+        swReg: null
       };
       let releaseCloudModalFocus = null;
       let lastKnownCloudMetaRaw = null;
@@ -5919,7 +5927,7 @@
           dotCls = 'is-synced';
           shortText = 'Synced';
           fullStatus = cloudSync.lastSyncAt ? `Synced at ${formatSyncTimeLabel(cloudSync.lastSyncAt)}` : 'Cloud ready';
-          subText = `${state.sessions.length} ${state.sessions.length === 1 ? 'session' : 'sessions'} · ${cloudSync.authProtected ? 'Protected with Sync Key' : 'Public cloud sync enabled'}`;
+          subText = `${state.sessions.length} ${state.sessions.length === 1 ? 'session' : 'sessions'} · ${cloudSync.authProtected ? 'Protected with Sync Key' : 'Public cloud sync enabled'}${cloudSync.offlineReady ? ' · Offline ready' : ''}`;
         } else if (cloudSync.status === 'setup') {
           dotCls = 'is-auth';
           shortText = 'Setup key';
@@ -5934,7 +5942,9 @@
           dotCls = 'is-offline';
           shortText = 'Offline';
           fullStatus = 'Offline — saved locally';
-          subText = 'Changes are stored safely on this device and will auto-merge when back online';
+          subText = cloudSync.offlineReady
+            ? 'Offline ready — changes are saved locally and will auto-merge when back online'
+            : 'Changes are stored safely on this device and will auto-merge when back online';
         } else if (cloudSync.status === 'error') {
           dotCls = 'is-error';
           shortText = 'Sync retry';
@@ -6018,7 +6028,7 @@
       function applyCloudStateLocally(cloudData, replaceLocally) {
         const beforeFp = workspaceFingerprint(state);
         const prevSelectedProj = $('clock-proj-select') ? $('clock-proj-select').value : '';
-        const { baseState } = mergeWorkspaceData(state, cloudData, Boolean(replaceLocally), { enforceEpoch: true });
+        const { baseState } = mergeWorkspaceData(state, cloudData, Boolean(replaceLocally), { enforceEpoch: true, trustIncomingReplaceAt: true });
 
         const prevState = state;
         state = baseState;
@@ -6055,6 +6065,10 @@
         return { localChanged, cloudNeedsUpdate };
       }
 
+      function hasCloudSyncHistory() {
+        return cloudSync.lastSyncAt > 0 || Boolean(cloudSync.etag) || Boolean(getCloudSyncKey()) || cloudSync.authProtected;
+      }
+
       async function pullFromCloud(opts) {
         const silent = Boolean(opts && opts.silent);
         const forceFull = Boolean(opts && opts.forceFull);
@@ -6066,6 +6080,7 @@
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
           cloudSync.status = 'offline';
           updateCloudSyncUI();
+          if (manual) showToast('Offline — saved locally and will sync when back online');
           return;
         }
         if (!manual && !forceFull && (Date.now() - cloudSync.lastPullAt) < CLOUD_PULL_THROTTLE_MS) {
@@ -6086,6 +6101,13 @@
         }
 
         const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        let timedOut = false;
+        const reqTimer = ctrl
+          ? setTimeout(() => {
+              timedOut = true;
+              try { ctrl.abort(); } catch (e) {}
+            }, CLOUD_REQUEST_TIMEOUT_MS)
+          : null;
         cloudSync.inFlight = true;
         cloudSync.inFlightKind = 'get';
         cloudSync.abortCtrl = ctrl;
@@ -6106,6 +6128,9 @@
           });
 
           if (res.status === 404) {
+            if (hasCloudSyncHistory()) {
+              throw new Error('Cloud sync temporarily unavailable (HTTP 404)');
+            }
             cloudSync.available = false;
             cloudSync.status = 'local';
             clearCloudRetry();
@@ -6148,8 +6173,11 @@
             throw new Error(`HTTP ${res.status}`);
           }
 
-          const ct = res.headers.get('content-type') || '';
+          const ct = (res.headers.get('content-type') || '').toLowerCase();
           if (!ct.includes('application/json')) {
+            if (hasCloudSyncHistory()) {
+              throw new Error('Cloud sync blocked by network (check Wi-Fi login)');
+            }
             cloudSync.available = false;
             cloudSync.status = 'local';
             clearCloudRetry();
@@ -6190,11 +6218,14 @@
             shouldPushAfter = true;
           }
         } catch (err) {
-          if (err && err.name === 'AbortError') return;
+          if (err && err.name === 'AbortError' && !timedOut) return;
           cloudSync.status = (typeof navigator !== 'undefined' && navigator.onLine === false) ? 'offline' : 'error';
-          cloudSync.lastError = err && err.message ? err.message : 'Network error';
+          cloudSync.lastError = timedOut
+            ? 'Sync request timed out'
+            : (err && err.message ? err.message : 'Network error');
           scheduleCloudRetry();
         } finally {
+          if (reqTimer) clearTimeout(reqTimer);
           cloudSync.inFlight = false;
           cloudSync.inFlightKind = null;
           cloudSync.abortCtrl = null;
@@ -6221,6 +6252,7 @@
           cloudSync.status = 'offline';
           persistCloudSyncMeta();
           updateCloudSyncUI();
+          if (manual) showToast('Offline — saved locally and will sync when back online');
           return;
         }
         if (cloudSync.inFlight) {
@@ -6257,8 +6289,18 @@
         cloudSync.pushTimer = null;
         const sentRevision = cloudSync.localRevision;
 
+        const ctrl = (!onUnload && typeof AbortController !== 'undefined') ? new AbortController() : null;
+        let timedOut = false;
+        const reqTimer = ctrl
+          ? setTimeout(() => {
+              timedOut = true;
+              try { ctrl.abort(); } catch (e) {}
+            }, CLOUD_REQUEST_TIMEOUT_MS)
+          : null;
+
         cloudSync.inFlight = true;
         cloudSync.inFlightKind = 'post';
+        cloudSync.abortCtrl = ctrl;
         cloudSync.status = 'syncing';
         updateCloudSyncUI();
 
@@ -6268,10 +6310,14 @@
             headers: buildCloudHeaders({ 'Content-Type': 'application/json' }),
             body: payloadStr,
             cache: 'no-store',
-            keepalive: canKeepalive
+            keepalive: canKeepalive,
+            signal: ctrl ? ctrl.signal : undefined
           });
 
           if (res.status === 404) {
+            if (hasCloudSyncHistory()) {
+              throw new Error('Cloud sync temporarily unavailable (HTTP 404)');
+            }
             cloudSync.available = false;
             cloudSync.status = 'local';
             clearCloudRetry();
@@ -6308,6 +6354,11 @@
             throw new Error(errMsg);
           }
 
+          const ct = (res.headers.get('content-type') || '').toLowerCase();
+          if (!ct.includes('application/json')) {
+            throw new Error('Cloud sync blocked by network (check Wi-Fi login)');
+          }
+
           const body = await res.json();
           cloudSync.authProtected = Boolean(body.authProtected);
           // Always apply body.state BEFORE advancing ETag so remote sessions are never skipped via 304
@@ -6328,12 +6379,16 @@
           cloudSync.pendingPush = true;
           cloudSync.pendingReplace = cloudSync.pendingReplace || replace;
           cloudSync.status = (typeof navigator !== 'undefined' && navigator.onLine === false) ? 'offline' : 'error';
-          cloudSync.lastError = err && err.message ? err.message : 'Network error';
+          cloudSync.lastError = timedOut
+            ? 'Sync request timed out'
+            : (err && err.message ? err.message : 'Network error');
           persistCloudSyncMeta();
           if (!onUnload) scheduleCloudRetry();
         } finally {
+          if (reqTimer) clearTimeout(reqTimer);
           cloudSync.inFlight = false;
           cloudSync.inFlightKind = null;
+          cloudSync.abortCtrl = null;
           updateCloudSyncUI();
           if (cloudSync.queuedSync) {
             runQueuedSyncIfAny();
@@ -6372,6 +6427,7 @@
         const toggleBtn = $('btn-cloud-toggle-key');
         if (toggleBtn) toggleBtn.textContent = 'Show';
         updateCloudSyncUI();
+        refreshOfflineReadyStatus();
         modal.classList.remove('hidden');
         if (releaseCloudModalFocus) releaseCloudModalFocus();
         releaseCloudModalFocus = trapFocusInModal(modal);
@@ -6403,6 +6459,60 @@
             pullFromCloud({ silent: true });
           }
         }, CLOUD_POLL_MS);
+      }
+
+      async function refreshOfflineReadyStatus() {
+        const isSecureOrigin =
+          location.protocol === 'https:' ||
+          location.hostname === 'localhost' ||
+          location.hostname === '127.0.0.1';
+        if (!isSecureOrigin || !('serviceWorker' in navigator)) return;
+        try {
+          const reg = cloudSync.swReg || (await navigator.serviceWorker.getRegistration('/'));
+          const hasWorker = Boolean(navigator.serviceWorker.controller || (reg && reg.active));
+          let hasCachedShell = hasWorker;
+          if (hasWorker && 'caches' in window) {
+            const match = await caches.match('/');
+            hasCachedShell = Boolean(match);
+          }
+          if (cloudSync.offlineReady !== hasCachedShell) {
+            cloudSync.offlineReady = hasCachedShell;
+            updateCloudSyncUI();
+          }
+        } catch (e) {}
+      }
+
+      function initOfflineServiceWorker() {
+        const isSecureOrigin =
+          location.protocol === 'https:' ||
+          location.hostname === 'localhost' ||
+          location.hostname === '127.0.0.1';
+        if (!isSecureOrigin || !('serviceWorker' in navigator)) return;
+
+        const pageLoadedAt = Date.now();
+        const hadController = Boolean(navigator.serviceWorker.controller);
+        if (hadController) {
+          refreshOfflineReadyStatus();
+        }
+
+        let notifiedUpdate = false;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          refreshOfflineReadyStatus();
+          // Only prompt to reload on long-lived tabs; fresh online reloads already fetched latest HTML
+          if (hadController && !notifiedUpdate && (Date.now() - pageLoadedAt) > 5000) {
+            notifiedUpdate = true;
+            showToast('App updated — reload when ready for the latest version');
+          }
+        });
+
+        navigator.serviceWorker
+          .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+          .then((reg) => {
+            cloudSync.swReg = reg;
+            return navigator.serviceWorker.ready;
+          })
+          .then(() => refreshOfflineReadyStatus())
+          .catch(() => {});
       }
 
       /* ======================================================================
@@ -7473,6 +7583,9 @@
       });
       window.addEventListener('online', () => {
         clearCloudRetry();
+        if (cloudSync.swReg && typeof cloudSync.swReg.update === 'function') {
+          cloudSync.swReg.update().catch(() => {});
+        }
         if (cloudSync.pendingPush) {
           pushToCloud({ replace: cloudSync.pendingReplace, silent: true });
         } else if (cloudSync.available && cloudSync.status !== 'auth' && cloudSync.status !== 'setup') {
@@ -7554,6 +7667,7 @@
       restoreLiveTimer(true);
       renderClockUI();
       renderProgressAndRhythm();
+      initOfflineServiceWorker();
       initCloudSync();
       if (damagedRaw) showConfirmModal('Saved data could not be read',
         blockSave ? 'Storage was full so saving is paused until you download a copy or import a backup.' : 'A copy was kept. You can also download it.',

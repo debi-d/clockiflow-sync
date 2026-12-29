@@ -414,7 +414,9 @@ function mergeWorkspace(baseRaw, incRaw) {
     replaceAt:
       baseEp.replaceEpoch > incEp.replaceEpoch
         ? baseEp.replaceAt
-        : Math.max(baseEp.replaceAt, Math.min(incEp.replaceAt, Date.now()))
+        : baseEp.replaceEpoch === incEp.replaceEpoch && baseEp.replaceAt > 0
+          ? baseEp.replaceAt
+          : Math.max(baseEp.replaceAt, Math.min(incEp.replaceAt, Date.now()))
   });
 }
 
