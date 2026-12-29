@@ -17,6 +17,7 @@ npm install
 npx netlify login
 npx netlify link     # attach to your existing ClockiFlow site (or `npx netlify init`)
 npx netlify deploy --prod
+
 ```
 
 ## 2. Configure Your Private Sync Key (Required by Default)
